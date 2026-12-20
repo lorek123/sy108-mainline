@@ -1,5 +1,5 @@
 {
-  "repo": "https://github.com/jason-liu-4980/linux-udx710.git",
+  "repo": "https://github.com/lorek123/linux-udx710.git",
   "upstream": "https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git",
   "upstream_tag": "v7.3",
   "upstream_commit": "c03c1a14507dfaf8b856c2608f9ac216021fc222",
