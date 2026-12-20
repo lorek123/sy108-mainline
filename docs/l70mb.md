@@ -60,7 +60,7 @@ tools/python tools/build/firmware.py recovery --device l70mb
 
 On an x86-64 host, `SY108_DOCKER_PLATFORM=linux/amd64` runs the builder natively instead of under
 emulation; OpenWrt builds its own cross toolchain either way. U-Boot is built in `sy108-uboot-spl`
-(`make LABEL=l70mb offline`, with this unit's own stock SPL and SML; see
+(`make LABEL=l70mb BOARD=l70mb offline`, with this unit's own stock SPL and SML; see
 [独立启动器](build.md#独立启动器)).
 
 ## Install
