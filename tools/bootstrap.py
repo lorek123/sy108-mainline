@@ -10,7 +10,7 @@ import subprocess
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / 'lib'))
-from workspace import PROJECT, OPENWRT, LINUX, IMAGE, docker, run
+from workspace import PROJECT, OPENWRT, LINUX, IMAGE, PLATFORM, docker, run
 
 
 def checkout(url, commit, destination):
@@ -45,7 +45,7 @@ def main():
     if not a.skip_container:
         subprocess.run(
             docker() + [
-                'build', '--platform', 'linux/arm64', '-t', IMAGE,
+                'build', '--platform', PLATFORM, '-t', IMAGE,
                 '-f', str(PROJECT / 'containers/Dockerfile'), str(PROJECT / 'containers'),
             ],
             check=True,

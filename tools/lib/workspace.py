@@ -16,6 +16,8 @@ LINUX = Path(
     )
 ).expanduser().resolve()
 IMAGE = os.environ.get('SY108_BUILD_IMAGE', 'sy108-build:25.12.5')
+# OpenWrt builds its own cross toolchain, so the builder may match the host.
+PLATFORM = os.environ.get('SY108_DOCKER_PLATFORM', 'linux/arm64')
 
 
 def docker():
@@ -33,7 +35,7 @@ def container(arguments, offline=False, root=False):
         'run',
         '--rm',
         '--platform',
-        'linux/arm64',
+        PLATFORM,
         '--user',
         '0:0' if root else f'{os.getuid()}:{os.getgid()}',
         '--network',
