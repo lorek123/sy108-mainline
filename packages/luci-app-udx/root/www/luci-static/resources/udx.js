@@ -22,6 +22,8 @@ var smsRPC = rpc.declare({object: 'udx.cellular', method: 'sms_status', expect: 
 var apnRPC = rpc.declare({object: 'udx.cellular', method: 'apn_status', expect: {'': {}}, reject: true});
 var wanRPC = rpc.declare({object: 'network.interface.wan', method: 'status', expect: {'': {}}, reject: true});
 var wan6RPC = rpc.declare({object: 'network.interface.wan6', method: 'status', expect: {'': {}}, reject: true});
+/* Written by udx-battery-guard on boards with a battery (L70MB). */
+var batteryRPC = rpc.declare({object: 'file', method: 'read', params: ['path'], expect: {data: ''}, reject: true});
 var usbRPC = rpc.declare({
     object : 'udx',
     method : 'usb',
@@ -117,7 +119,8 @@ function getStatus() {
     return Promise
         .all([ statusRPC(), L.resolveDefault(systemRPC(), {}), L.resolveDefault(boardRPC(), {}),
                L.resolveDefault(cellStatusRPC(), {available: false}), L.resolveDefault(wanRPC(), {}),
-               L.resolveDefault(wan6RPC(), {}) ])
+               L.resolveDefault(wan6RPC(), {}),
+               L.resolveDefault(batteryRPC('/var/run/udx-battery.json'), '') ])
         .then(function(rows) {
             if (!rows[0].boot)
                 throw failure(rows[0]);
@@ -126,6 +129,11 @@ function getStatus() {
             rows[0].system_info = rows[1];
             rows[0].board = rows[2];
             rows[0].cellular = rows[3];
+            try {
+                rows[0].battery = rows[6] ? JSON.parse(rows[6]) : null;
+            } catch (e) {
+                rows[0].battery = null;
+            }
             var addresses = [];
             [rows[4], rows[5]].forEach(function(network) {
                 (network['ipv6-address'] || []).forEach(function(row) {

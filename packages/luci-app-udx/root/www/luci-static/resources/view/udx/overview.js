@@ -311,12 +311,65 @@ return view.extend({
                 }
             ]
         ]);
+        var chargeStates = {
+            Charging : _('Charging'),
+            Full : _('Charged'),
+            'Not charging' : _('Not charging'),
+            Discharging : _('On battery')
+        };
+        var battery = udx.table(_('Battery'), [
+            [
+                _('Charge'),
+                function(d) {
+                    var b = d.battery;
+                    return b ? b.capacity + ' %' : null;
+                }
+            ],
+            [
+                _('State'),
+                function(d) {
+                    var b = d.battery;
+                    if (!b)
+                        return null;
+                    if (b.charger_online && (b.charge_zone === 'cold' || b.charge_zone === 'hot'))
+                        return _('Charging paused (battery temperature)');
+                    return b.charger_online ? chargeStates[b.status] || b.status : _('On battery');
+                }
+            ],
+            [
+                _('Voltage'),
+                function(d) {
+                    var b = d.battery;
+                    return b ? (b.voltage_uv / 1e6).toFixed(2) + ' V' : null;
+                }
+            ],
+            [
+                _('Temperature'),
+                function(d) {
+                    var b = d.battery;
+                    return b && b.temperature_dc != null ? (b.temperature_dc / 10).toFixed(1) + ' °C' : null;
+                }
+            ],
+            [
+                _('Charge limit'),
+                function(d) {
+                    var b = d.battery;
+                    return b && b.charge_limit_uv ? (b.charge_limit_uv / 1e6).toFixed(2) + ' V' : null;
+                }
+            ]
+        ]);
+        function showBattery(d) {
+            battery.node.style.display = d.battery ? '' : 'none';
+            battery.update(d);
+        }
+        showBattery(initial);
         var error = udx.watch(udx.getStatus, function(d) {
             current = d.cellular || {};
             network.update(d);
+            showBattery(d);
         }, initial);
         return m.render().then(function(node) {
-            return E('div', {}, [ node, error, network.node ]);
+            return E('div', {}, [ node, error, battery.node, network.node ]);
         });
     },
     handleSaveApply : null,

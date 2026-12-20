@@ -28,7 +28,12 @@
    },
    "uci": [
     "udx-usb"
-   ]
+   ],
+   "file": {
+    "/var/run/udx-battery.json": [
+     "read"
+    ]
+   }
   },
   "write": {
    "ubus": {
