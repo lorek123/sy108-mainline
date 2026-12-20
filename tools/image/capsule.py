@@ -29,8 +29,9 @@ def package(image, dtb, ramdisk, target, output, storage_budget=None):
     rd = ramdisk.read_bytes() if ramdisk else gz(encode({}))
     entries = parse_cpio(gzip.decompress(rd))
     chosen = nodes["/chosen"]
-    if b"sprd,sy108\0" not in nodes["/"].get("compatible", b""):
-        raise ValueError("Capsule must describe the SY108 board")
+    compatible = nodes["/"].get("compatible", b"").split(b"\0")
+    if not {b"sprd,sy108", b"yx,l70mb"} & set(compatible):
+        raise ValueError("Capsule must describe the SY108 or L70MB board")
     if header["text_offset"] or header["flags"] != 0xa or not 64 <= len(kernel) <= header["memory_size"] <= 0x1e00000:
         raise ValueError("Unsupported ARM64 Image geometry")
     boot_abi(nodes, target)

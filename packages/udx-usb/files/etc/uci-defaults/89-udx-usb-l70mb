@@ -1,0 +1,8 @@
+#!/bin/sh
+# L70MB: the PAMU3 hardware NCM path needs the modem CP, which does not boot
+# there yet, so the gadget start times out (-110). Use software NCM unless the
+# profile was already changed from the shipped default.
+[ "$(cat /tmp/sysinfo/board_name 2>/dev/null)" = yx,l70mb ] || exit 0
+[ "$(uci -q get udx-usb.main.profile)" = ncm ] || exit 0
+uci set udx-usb.main.profile=ncm-software
+uci commit udx-usb

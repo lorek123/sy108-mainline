@@ -63,7 +63,9 @@ int main(int argc, char **argv)
 	if (data == MAP_FAILED)
 		return 1;
 	if (udx_boot_parts(data, st.st_size, UDX_BOOT_CHOICE_OPENWRT, &parts) ||
-	    fdt_check_header(parts.dtb) || fdt_node_check_compatible(parts.dtb, 0, "sprd,sy108"))
+	    fdt_check_header(parts.dtb) ||
+	    (fdt_node_check_compatible(parts.dtb, 0, "sprd,sy108") &&
+	     fdt_node_check_compatible(parts.dtb, 0, "yx,l70mb")))
 		goto done;
 	int chosen = fdt_path_offset(parts.dtb, "/chosen"), bytes;
 	if (chosen < 0 || !property(parts.dtb, chosen, "udx,boot-policy", "openwrt-v1") ||

@@ -1,0 +1,34 @@
+#!/bin/sh
+# Reset pinhole: a press under 5 s reboots; hold 5 s or more for a factory
+# reset.
+# Both go through the platform paths, which quiesce the modem first.
+
+. /lib/functions.sh
+
+OVERLAY="$( grep ' /overlay ' /proc/mounts )"
+
+case "$ACTION" in
+pressed)
+	[ -z "$OVERLAY" ] && return 0
+
+	return 5
+;;
+timeout)
+	. /etc/diag.sh
+	set_state failsafe
+;;
+released)
+	# As on stock, any shorter press reboots (OpenWrt ignores 1-4 s).
+	if [ "$SEEN" -ge 5 -a -n "$OVERLAY" ]
+	then
+		logger -t button "reset held ${SEEN}s, factory reset"
+		/usr/sbin/udx-reset-config --execute &
+	elif [ "$SEEN" -lt 5 ]
+	then
+		logger -t button "reset pressed ${SEEN}s, rebooting"
+		/usr/sbin/udx-runtime --reboot openwrt
+	fi
+;;
+esac
+
+return 0

@@ -1,0 +1,16 @@
+#!/bin/sh
+# Power key: hold for 3 s to power off, as on the stock firmware; a short press
+# does nothing. udx-runtime redirects an unaccepted trial boot to Recovery and
+# quiesces the modem before procd's orderly poweroff.
+
+case "$ACTION" in
+pressed)
+	return 3
+;;
+timeout)
+	logger -t button "power key held, powering off"
+	/usr/sbin/udx-runtime --poweroff
+;;
+esac
+
+return 0

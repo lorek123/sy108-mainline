@@ -37,6 +37,11 @@ sy108_system_volumes() {
 		printf 'installed %s %s\n' "$root" "$data"
 	elif [ -z "$root" ] && [ -z "$data" ] && [ -f /etc/udx-recovery-root ]; then
 		root=$(sy108_volume system) && data=$(sy108_volume userdata) || return 1
+		# The root is whichever factory volume has ID 21 (the capsule boots
+		# ubiblock0_21): system on the SY108, userdata on the L70MB.
+		if [ "$data" = ubi0_21 ]; then
+			data=$root; root=ubi0_21
+		fi
 		printf 'factory %s %s\n' "$root" "$data"
 	else
 		return 1
@@ -154,7 +159,8 @@ platform_do_upgrade() {
 	if [ "$layout" = factory ]; then
 		ubi=$(nand_find_ubi "$CI_UBIPART") || exit 1
 		# UBI renames both volumes atomically and preserves IDs and capacities.
-		ubirename "/dev/$ubi" system rootfs userdata rootfs_data || exit 1
+		ubirename "/dev/$ubi" "$(cat "/sys/class/ubi/$root/name")" rootfs \
+			"$(cat "/sys/class/ubi/$data/name")" rootfs_data || exit 1
 	fi
 	tar -xOf "$image" sysupgrade-sy108/kernel | ubiupdatevol "/dev/$boot" -s "$kernel_bytes" - || exit 1
 	tar -xOf "$image" sysupgrade-sy108/root | ubiupdatevol "/dev/$root" -s "$root_bytes" - || exit 1

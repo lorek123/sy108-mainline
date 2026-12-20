@@ -1,0 +1,20 @@
+#!/bin/sh
+# L70MB: Wi-Fi clients need a LAN. The shared board.d creates none (the SY108
+# has no Wi-Fi), so create br-lan with the stock subnet. This must run before
+# 15_odhcpd, which enables the LAN DHCP/RA servers only for a static "lan".
+[ "$(cat /tmp/sysinfo/board_name 2>/dev/null)" = yx,l70mb ] || exit 0
+[ -d /lib/firmware/aic8800_fw ] || exit 0
+uci -q get network.lan >/dev/null && exit 0
+uci batch <<EOF
+set network.lan_dev=device
+set network.lan_dev.name=br-lan
+set network.lan_dev.type=bridge
+set network.lan_dev.bridge_empty=1
+set network.lan=interface
+set network.lan.device=br-lan
+set network.lan.proto=static
+set network.lan.ipaddr=192.168.8.1
+set network.lan.netmask=255.255.255.0
+set network.lan.ip6assign=60
+commit network
+EOF
