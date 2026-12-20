@@ -1,0 +1,20 @@
+#!/bin/sh
+# L70MB charger policy, as on the stock firmware (stock DT /battery
+# charge-*-current-microamp): input limit 0.5 A on a USB SDP or CDP port and
+# 2 A on a DCP or an unrecognised adapter. The charger re-runs source
+# detection on every plug-in, so apply this on each event. Charge current and
+# voltage (4.4 V, temperature-dependent) belong to udx-battery-guard.
+# The charger's VINDPM still backs the current off on a weak source.
+[ "$POWER_SUPPLY_NAME" = bq256xx-charger ] || exit 0
+# Coldplug runs before board detection fills /tmp/sysinfo; read the DT.
+grep -q -a yx,l70mb /sys/firmware/devicetree/base/compatible || exit 0
+psy=/sys/class/power_supply/bq256xx-charger
+[ "$(cat $psy/online 2>/dev/null)" = 1 ] || exit 0
+
+case "$(cat $psy/usb_type)" in
+*'[SDP]'*|*'[CDP]'*) limit=500000;;
+*) limit=2000000;;
+esac
+[ "$(cat $psy/input_current_limit)" = "$limit" ] ||
+	echo "$limit" > $psy/input_current_limit
+exit 0

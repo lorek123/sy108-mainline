@@ -1,0 +1,196 @@
+#!/bin/sh
+# L70MB battery guard: temperature-dependent charging (the stock
+# charger-manager JEITA table, conservative reading) and low-battery poweroff.
+# The SC2730 fuel gauge reports temperature (0.1 degC), voltage and capacity;
+# the bq256xx charger takes the charge current, voltage and enable.
+# It also drives the battery LED and publishes STATE for LuCI.
+. /lib/functions/udx-led.sh
+FGU=/sys/class/power_supply/sc27xx-fgu
+CHG=/sys/class/power_supply/bq256xx-charger
+INTERVAL=30
+# Charge limit from uci udx-battery.main.charge_voltage (default 4.2 V).
+CV_ALLOWED="4200000 4300000 4400000"
+CV_DEFAULT=4200000
+# Stock cm-shutdown-voltage is 3.2 V; stop a little earlier, under load.
+SHUTDOWN_UV=3300000
+STATE=/var/run/udx-battery.json
+
+zone=normal
+applied=
+low=0
+warned=100
+full_cv=
+full_mark=100
+
+log() { logger -t udx-battery "$*"; }
+
+# The charger regulates in 32 mV steps from 3.856 V: use the step at or just
+# above each setting (4.2 V -> 4.208 V, the chip default; 4.3 V -> 4.304 V).
+charge_limit() {
+	v=$(uci -q get udx-battery.main.charge_voltage)
+	case "$v" in
+	4200000|4300000|4400000) ;;
+	*)
+		[ -n "$v" ] && log "ignoring charge_voltage=$v (allowed: $CV_ALLOWED)"
+		v=$CV_DEFAULT
+	;;
+	esac
+	case "$v" in
+	4200000) echo 4208000;;
+	4300000) echo 4304000;;
+	*) echo 4400000;;
+	esac
+}
+
+# The gauge's OCV table is for 4.4 V charging. A charge ending at a lower limit
+# rests about 35 mV below it (240 mA termination x 147 mOhm): 4.208 V -> 4.17 V
+# reads about 74 % and 4.304 V -> 4.27 V about 92 %. Start from those and
+# relearn the mark whenever the charger reports the charge complete.
+default_full() {
+	case "$1" in
+	4208000) echo 74;;
+	4304000) echo 92;;
+	*) echo 100;;
+	esac
+}
+
+# The capacity rescaled so that a full charge at the set limit reads 100 %.
+shown_capacity() {
+	c=$(( $1 * 100 / full_mark ))
+	[ "$c" -gt 100 ] && c=100
+	echo "$c"
+}
+
+# Stock led_config.json rules: charging green blinks below 95 % and stays on
+# above; on battery red blinks below 5 %, red on below 10 %, green above.
+# Charging paused by temperature blinks red slowly.
+battery_led() {
+	r=off; gr=off
+	if [ "$online" = 1 ]; then
+		case "$zone" in
+		cold|hot) r=slow;;
+		*) [ "$1" -lt 95 ] && gr=blink || gr=on;;
+		esac
+	elif [ "$1" -lt 5 ]; then r=blink
+	elif [ "$1" -lt 10 ]; then r=on
+	else gr=on
+	fi
+	led_set sc27xx:red "$r"
+	led_set sc27xx:green "$gr"
+	led_set sc27xx:blue off
+}
+
+publish() {
+	printf '{"capacity":%s,"gauge_capacity":%s,"voltage_uv":%s,"temperature_dc":%s,"status":"%s","charger_online":%s,"charge_zone":"%s","charge_limit_uv":%s,"full_mark":%s}\n' \
+		"$1" "$cap" "$volt" "${temp:-null}" "$status" "$([ "$online" = 1 ] && echo true || echo false)" \
+		"$zone" "${cv:-null}" "$full_mark" > "$STATE.tmp" && mv "$STATE.tmp" "$STATE"
+}
+
+# The lower of the configured limit and the zone's limit.
+cap_cv() { [ "$cv" -lt "$1" ] && echo "$cv" || echo "$1"; }
+
+put() {
+	[ "$(cat "$CHG/$1" 2>/dev/null)" = "$2" ] && return 0
+	echo "$2" > "$CHG/$1" 2>/dev/null || log "cannot set $1=$2"
+}
+
+# Zones with about 3 degC hysteresis (stock recovery temperatures):
+# cold < 0, cool 0-15, normal 15-45, warm 45-50, hot > 50 degC.
+next_zone() {
+	t=$1
+	case "$zone" in
+	cold) [ "$t" -ge 30 ] && zone=cool;;
+	hot) [ "$t" -le 470 ] && zone=warm;;
+	esac
+	case "$zone" in
+	cold|hot) ;;
+	*)
+		if [ "$t" -lt 0 ]; then zone=cold
+		elif [ "$t" -gt 500 ]; then zone=hot
+		elif [ "$t" -gt 450 ]; then zone=warm
+		elif [ "$t" -ge 150 ]; then zone=normal
+		elif [ "$zone" = normal ] && [ "$t" -ge 120 ]; then :
+		else zone=cool
+		fi
+	;;
+	esac
+}
+
+apply_zone() {
+	case "$zone" in
+	cold|hot) put charge_type None; return;;
+	cool) put constant_charge_current 500000; put constant_charge_voltage "$(cap_cv 4400000)";;
+	normal) put constant_charge_current 1980000; put constant_charge_voltage "$(cap_cv 4400000)";;
+	warm) put constant_charge_current 1000000; put constant_charge_voltage "$(cap_cv 4300000)";;
+	esac
+	put charge_type Fast
+}
+
+# Boot coldplug runs under the preinit hotplug rules, so the charger's input
+# limit policy (hotplug.d/power_supply) has not run yet: replay its event.
+echo change > "$CHG/uevent" 2>/dev/null
+
+first=1
+while [ -n "$first" ] || sleep "$INTERVAL"; do
+	first=
+	[ -d "$FGU" ] || continue
+	read -r temp < "$FGU/temp" 2>/dev/null || temp=
+	read -r volt < "$FGU/voltage_now" 2>/dev/null || volt=
+	read -r cap < "$FGU/capacity" 2>/dev/null || cap=
+	read -r online < "$CHG/online" 2>/dev/null || online=0
+	read -r status < "$CHG/status" 2>/dev/null || status=Unknown
+
+	# An implausible reading (no thermistor, ADC error) leaves charging as is.
+	if [ -n "$temp" ] && [ "$temp" -ge -400 ] && [ "$temp" -le 1000 ]; then
+		old=$zone
+		next_zone "$temp"
+		[ "$zone" = "$old" ] || log "battery $((temp / 10)) degC: charging zone $old -> $zone"
+		cv=$(charge_limit)
+		# The charger keeps these registers; write only when the zone or
+		# the configured limit changes.
+		if [ "$zone:$cv" != "$applied" ]; then
+			[ "${applied#*:}" = "$cv" ] || log "charge limit ${cv} uV"
+			apply_zone
+			applied=$zone:$cv
+		fi
+	fi
+
+	[ -n "$volt" ] && [ -n "$cap" ] || continue
+	cv=${cv:-$(charge_limit)}
+	if [ "$cv" != "$full_cv" ]; then
+		full_cv=$cv
+		full_mark=$(default_full "$cv")
+	fi
+	# A completed charge marks the new full point (ignore implausible values).
+	if [ "$online" = 1 ] && [ "$status" = Full ] && [ "$cap" -ge 50 ] && [ "$cap" -ne "$full_mark" ]; then
+		[ "$cap" -gt 100 ] && cap=100
+		log "charge complete at ${cap}% gauge, ${volt} uV: shown as 100%"
+		full_mark=$cap
+	fi
+	shown=$(shown_capacity "$cap")
+	battery_led "$shown"
+	publish "$shown"
+	if [ "$online" = 1 ]; then
+		low=0; warned=100
+		continue
+	fi
+	for level in 10 5; do
+		if [ "$shown" -le "$level" ] && [ "$warned" -gt "$level" ]; then
+			log "battery low: ${shown}% ${volt} uV"
+			warned=$level
+		fi
+	done
+	# Voltage only: the gauge counts against a design capacity the label
+	# does not confirm, so 0 % may come early.
+	if [ "$volt" -lt "$SHUTDOWN_UV" ]; then
+		low=$((low + 1))
+	else
+		low=0
+	fi
+	# Two readings in a row, so a load spike alone does not power off.
+	if [ "$low" -ge 2 ]; then
+		log "battery empty (${cap}% ${volt} uV), powering off"
+		/usr/sbin/udx-runtime --poweroff
+		exit 0
+	fi
+done

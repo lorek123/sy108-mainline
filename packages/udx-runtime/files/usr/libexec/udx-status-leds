@@ -1,0 +1,88 @@
+#!/bin/sh
+# L70MB network and Wi-Fi LEDs, after the stock led_config.json rules:
+#   4G/5G green on: registered on LTE/NR (blinks when weak, <= -105 dBm);
+#   4G green blinks: searching for a network (first 60 s);
+#   4G red on: no SIM, no registration after 60 s, or no data after 60 s;
+#   4G/5G red on: mobile data switched off;
+#   all off in airplane mode or while the cellular service is down.
+#   Wi-Fi green on while an access point is up.
+. /lib/functions/udx-led.sh
+. /usr/share/libubox/jshn.sh
+
+INTERVAL=5
+WEAK_DBM=-105
+G4=l70mb:green:signal4 R4=l70mb:red:signal4
+G5=l70mb:green:signal5 R5=l70mb:red:signal5
+since=0	# uptime when the current not-yet-working state began
+
+uptime_s() { read -r u _ < /proc/uptime; echo "${u%.*}"; }
+
+signal_leds() {
+	g4=off r4=off g5=off r5=off
+	st=$(ubus -t 3 call udx.cellular status 2>/dev/null)
+	if [ -z "$st" ]; then
+		since=0
+	else
+		json_load "$st"
+		json_get_var state state
+		# Not cfun: the service keeps the radio off while it waits for a SIM.
+		json_get_var radio radio_enabled
+		json_select sim && { json_get_var sim state; json_select ..; }
+		json_select registration && { json_get_var lte registered; json_select ..; }
+		json_select nr_registration && { json_get_var nr registered; json_select ..; }
+		json_select signal && { json_get_var rssi rssi_dbm; json_select ..; }
+		json_cleanup
+		weak=0
+		[ -n "$rssi" ] && [ "$rssi" -le "$WEAK_DBM" ] && weak=1
+		now=$(uptime_s)
+		if [ "$radio" != 1 ]; then
+			since=0
+		elif [ "$state" = idle ]; then
+			since=0
+			[ "$nr" = 1 ] && r5=on || r4=on
+		elif [ "$state" = pdp_active ]; then
+			since=0
+			if [ "$nr" = 1 ]; then
+				[ "$weak" = 1 ] && g5=blink || g5=on
+			else
+				[ "$weak" = 1 ] && g4=blink || g4=on
+			fi
+		else
+			[ "$since" = 0 ] && since=$now
+			if [ "$sim" != READY ] || [ $((now - since)) -ge 60 ]; then
+				r4=on
+			elif [ "$nr" = 1 ] || [ "$lte" = 1 ]; then
+				[ "$nr" = 1 ] && g5=blink || g4=blink
+			else
+				g4=blink
+			fi
+		fi
+		unset state radio sim lte nr rssi
+	fi
+	led_set "$G4" "$g4"; led_set "$R4" "$r4"
+	led_set "$G5" "$g5"; led_set "$R5" "$r5"
+}
+
+# Asking the driver (iw) costs a kernel log line on the AIC8800, so only
+# when the set of up interfaces changes.
+wifi_up=-
+wifi_led() {
+	local up= i
+	for i in /sys/class/net/*; do
+		[ -e "$i/phy80211" ] && [ "$(cat "$i/operstate" 2>/dev/null)" = up ] && up="$up ${i##*/}"
+	done
+	[ "$up" = "$wifi_up" ] && return 0
+	wifi_up=$up
+	w=off
+	for i in $up; do
+		iw dev "$i" info 2>/dev/null | grep -q 'type AP' && { w=on; break; }
+	done
+	led_set l70mb:green:wifi "$w"
+}
+
+trap 'for l in $G4 $R4 $G5 $R5 l70mb:green:wifi; do led_set "$l" off; done; exit 0' TERM INT
+while :; do
+	signal_leds
+	wifi_led
+	sleep "$INTERVAL" & wait $!
+done

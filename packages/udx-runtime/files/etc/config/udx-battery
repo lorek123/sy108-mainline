@@ -1,0 +1,4 @@
+config battery 'main'
+	# Charge limit in microvolts: 4200000, 4300000 or 4400000 (the cell's
+	# rating, as on stock). Lower limits trade capacity for battery life.
+	option charge_voltage '4200000'

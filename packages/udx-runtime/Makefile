@@ -19,6 +19,10 @@ define Package/udx-runtime
   DEPENDS:=+kmod-udx710-pmsys +procd +ubus +libubus +libubox +ubi-utils +flock +udx-usb +ucode +ucode-mod-fs
 endef
 
+define Package/udx-runtime/conffiles
+/etc/config/udx-battery
+endef
+
 define Package/udx-runtime/config
   config SY108_RECOVERY
     bool "Build the independent SY108 RAM Recovery"
