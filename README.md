@@ -58,6 +58,7 @@ U-Boot 与 SPL 在 `sy108-uboot-spl` 仓库中独立构建，详见 [构建维�
 - **外设与多机型支持**：
   - 由于 Soyealink SY108 5G通信壳未引出 eMMC、SDIO 与 PCIe 外设，UDX710 的相关控制器驱动未做实机测试。
   - 目前仅基于手头这一台 SY108 硬件完成适配与验证，同款其他批次硬件及其他 UDX710 机型仍有待进一步测试与支持。
+  - L70MB 5G MiFi（AIC8800D80 PCIe Wi-Fi、电池与充电管理）已实验性支持，构建时使用 `--device l70mb`，见 [L70MB 文档](docs/l70mb.md)。
 - **启动回退与刷机工具文档**：
   - 为方便日常内核与用户态调试，U-Boot、内核与用户态之间实现了一套基于 `misc` 分区状态与 RTC 寄存器的试启动/看门狗超时自动回退 Recovery 机制，感兴趣可自行结合源码分析，详细文档后续补全。
   - 初次安装要求配套原生 U-Boot（`sy108-uboot-spl`）和本项目 RAM Recovery。安装程序复用原厂 system/userdata 的容量并改名，不要求调整为固定块数；前置条件与命令见[首次安装与后续升级](docs/build.md#首次安装与后续升级)。启动链刷写工具与完整设备适配流程仍待整理。
@@ -68,6 +69,7 @@ U-Boot 与 SPL 在 `sy108-uboot-spl` 仓库中独立构建，详见 [构建维�
 - [构建维护](docs/build.md)
 - [设备树与启动 ABI](docs/devicetree.md)
 - [USB 与 MCU 接口](docs/usb-mcu.md)
+- [L70MB 5G MiFi（英文）](docs/l70mb.md)
 
 ## 致谢
 
