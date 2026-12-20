@@ -54,7 +54,7 @@ define Device/l70mb
   IMAGE/rootfs.squashfs := append-rootfs
   IMAGE/sysupgrade.bin := sysupgrade-tar | append-metadata
   DEVICE_PACKAGES := udx-usb udx-runtime udx-upgrade kmod-aic8800-pcie wireless-regdb \
-	wpad-basic-mbedtls iw wifi-scripts wireguard-tools luci-proto-wireguard \
+	wpad-basic-mbedtls iw wifi-scripts wireguard-tools luci-proto-wireguard px5g-mbedtls \
 	kmod-gpio-button-hotplug
   ifeq ($(CONFIG_SY108_RECOVERY),y)
     DEVICE_DTS := sprd/udx710-l70mb-recovery
