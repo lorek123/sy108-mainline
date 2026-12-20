@@ -46,7 +46,7 @@ int operator_validate(const char *op, J *args)
 
 J *operator_catalog(struct controller *c)
 {
-	J *all = read_json(CELL_PROVIDERS, 262144);
+	J *all = read_json(CELL_PROVIDERS, 1048576);
 	if (!all)
 		return NULL;
 	J *rows = get(all, "providers"), *selected = json_object_new_array();
