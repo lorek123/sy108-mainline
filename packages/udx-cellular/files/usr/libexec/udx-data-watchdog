@@ -1,0 +1,67 @@
+#!/bin/sh
+# Mobile data watchdog. While a data session is up, ping the targets through
+# the modem interface itself (not the default route, which may be a tunnel).
+# After FAILS failed rounds in a row, reconnect; after 3 reconnects that do
+# not bring traffic back, cycle the radio; then wait HOLDOFF before retrying.
+# Settings (all optional), uci udx-cellular.watchdog:
+#   enabled '1', interval '60', fails '3', target '1.1.1.1' '8.8.8.8'
+. /lib/functions.sh
+
+config_load udx-cellular
+config_get interval watchdog interval 60
+config_get fails watchdog fails 3
+config_get targets watchdog target "1.1.1.1 8.8.8.8"
+HOLDOFF=900
+
+log() { logger -t udx-data-watchdog "$*"; }
+
+# 0 reachable, 1 not, 2 cannot tell (no device, or no IPv4 on the link).
+reachable() {
+	st=$(ubus -t 3 call network.interface.wan status 2>/dev/null)
+	dev=$(echo "$st" | jsonfilter -e @.l3_device)
+	[ -n "$dev" ] && [ -n "$(echo "$st" | jsonfilter -e '@["ipv4-address"][0].address')" ] || return 2
+	for t in $targets; do
+		ping -c 1 -W 5 -I "$dev" "$t" >/dev/null 2>&1 && return 0
+	done
+	return 1
+}
+
+data_up() {
+	[ "$(ubus -t 3 call udx.cellular status 2>/dev/null | jsonfilter -e @.state)" = pdp_active ]
+}
+
+failed=0
+reconnects=0
+while sleep "$interval"; do
+	if ! data_up; then
+		failed=0
+		continue
+	fi
+	reachable
+	case $? in
+	0)
+		[ "$reconnects" -gt 0 ] && log "traffic restored"
+		failed=0; reconnects=0
+		continue
+	;;
+	2) continue;;
+	esac
+	failed=$((failed + 1))
+	[ "$failed" -lt "$fails" ] && continue
+	failed=0
+	if [ "$reconnects" -lt 3 ]; then
+		reconnects=$((reconnects + 1))
+		log "no traffic through the modem for $fails checks: reconnecting ($reconnects/3)"
+		ubus -t 30 call udx.cellular disconnect >/dev/null 2>&1
+		# automatic=true: only reconnect while mobile data is switched on.
+		ubus -t 60 call udx.cellular connect '{"automatic":true}' >/dev/null 2>&1
+	else
+		log "reconnecting did not help: cycling the radio"
+		ubus -t 60 call udx.cellular radio '{"enabled":false}' >/dev/null 2>&1
+		sleep 5
+		ubus -t 60 call udx.cellular radio '{"enabled":true}' >/dev/null 2>&1 ||
+			log "cannot switch the radio back on"
+		reconnects=0
+		sleep "$HOLDOFF"
+	fi
+done
