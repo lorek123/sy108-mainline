@@ -6,8 +6,21 @@ case "$(cat /etc/udx-openwrt-root /etc/udx-recovery-root 2>/dev/null)" in
 		/usr/sbin/udx-system-quiesce
 		# The standard sysupgrade stop pass includes exited registrations' timeout.
 		# These services have completed their cooperative shutdown above.
+		# A service that is not registered (its daemon never started) has
+		# nothing to delete; fail only if one is still registered afterwards.
 		for service in udx-cellular udx-cpnv; do
-			ubus call service delete "{\"name\":\"$service\"}" >/dev/null
+			ubus call service delete "{\"name\":\"$service\"}" >/dev/null 2>&1 || :
+			# procd drops the registration once the instance has exited.
+			tries=0
+			while ubus call service list "{\"name\":\"$service\"}" 2>/dev/null |
+				grep -q "\"$service\""; do
+				tries=$((tries + 1))
+				if [ "$tries" -gt 20 ]; then
+					echo "$service is still registered" >&2
+					exit 1
+				fi
+				sleep 1
+			done
 		done
 		;;
 	'OpenWrt Recovery RAM root') ;;
