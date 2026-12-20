@@ -13,6 +13,7 @@ from workspace import PROJECT, OUT, OPENWRT, run
 
 p = argparse.ArgumentParser(description=__doc__)
 p.add_argument('profile', choices=('main', 'recovery'))
+p.add_argument('--device', choices=('sy108', 'l70mb'), default='sy108')
 p.add_argument('--jobs', type=int, default=6)
 p.add_argument('--configure-only', action='store_true')
 a = p.parse_args()
@@ -41,12 +42,21 @@ common = [
     'BUILD_KEY=',
     f'SY108_BUILD_ID={build_id}',
 ]
-shutil.copyfile(PROJECT / f'configs/openwrt-{a.profile}.config', tree / '.config')
+config = (PROJECT / f'configs/openwrt-{a.profile}.config').read_text()
+selected = 'CONFIG_TARGET_sprd_udx710_DEVICE_sy108=y\n'
+if config.count(selected) != 1:
+    raise RuntimeError('Profile config must select exactly one device')
+(tree / '.config').write_text(config.replace(selected, f'CONFIG_TARGET_sprd_udx710_DEVICE_{a.device}=y\n'))
 run(['make', 'defconfig', *common])
 if a.configure_only:
     raise SystemExit(0)
 # Build the feed host tool before the target image rule consumes it.
 run(['make', f'-j{a.jobs}', 'V=s', 'tools/install', *common])
+# main and recovery build different kernels in the same tree; out-of-tree kmods do not
+# track that, so rebuild them for this profile's kernel.
+for kmod in sorted(d.parent.name for d in (PROJECT / 'packages').glob('*/Makefile')
+                   if 'KernelPackage' in d.read_text()):
+    run(['make', f'package/feeds/sy108/{kmod}/clean', *common])
 run(['make', f'-j{a.jobs}', 'V=s', 'package/feeds/sy108/sy108-image/host/compile', *common])
 bin_dir = tree / 'bin/targets/sprd/udx710'
 # Image outputs are profile-specific. Keep package/toolchain caches, but do not
@@ -73,15 +83,15 @@ if not kernel.is_dir():
     kernel = candidates[0]
 shutil.copyfile(kernel / 'arch/arm64/boot/Image', output / 'Image')
 shutil.copyfile(kernel / '.config', output / 'kernel.config')
-dtb = 'udx710-sy108' + ('-recovery' if a.profile == 'recovery' else '') + '.dtb'
+dtb = f'udx710-{a.device}' + ('-recovery' if a.profile == 'recovery' else '') + '.dtb'
 shutil.copyfile(kernel / 'arch/arm64/boot/dts/sprd' / dtb, output / 'board.dtb')
 if a.profile == 'main':
-    shutil.copyfile(bin_dir / 'openwrt-sprd-udx710-sy108-kernel.bin', output / 'boot.bin')
-    roots = list(bin_dir.glob('*rootfs.squashfs'))
+    shutil.copyfile(bin_dir / f'openwrt-sprd-udx710-{a.device}-kernel.bin', output / 'boot.bin')
+    roots = list(bin_dir.glob(f'*-{a.device}-*rootfs.squashfs'))
     if len(roots) != 1:
         raise RuntimeError('Missing or ambiguous SquashFS')
     shutil.copyfile(roots[0], output / 'rootfs.squashfs')
-    upgrades = list(bin_dir.glob('*sysupgrade.bin'))
+    upgrades = list(bin_dir.glob(f'*-{a.device}-*sysupgrade.bin'))
     if len(upgrades) != 1:
         raise RuntimeError('Missing or ambiguous sysupgrade image')
     shutil.copyfile(upgrades[0], output / 'sysupgrade.bin')
@@ -99,6 +109,7 @@ else:
 shutil.copyfile(tree / '.config', output / 'openwrt.config')
 metadata = {
     'profile': a.profile,
+    'device': a.device,
     'kernel': lock,
     'component_commit': revision,
     'integration_commit': revision,
