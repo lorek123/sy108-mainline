@@ -5,3 +5,5 @@
 040-sysupgrade-prepare-hook.patch
 050-dnsmasq-jail-pidfile.patch
 060-procd-jail-status.patch
+070-kernel-7.3-arm64-crypto-lib.patch
+080-gpio-button-hotplug-kernel-7.3.patch
