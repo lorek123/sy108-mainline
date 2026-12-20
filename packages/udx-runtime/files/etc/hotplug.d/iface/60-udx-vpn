@@ -1,0 +1,3 @@
+# Travel mode: resolve the tunnel endpoint through the new WAN's DNS servers.
+[ "$INTERFACE" = wan ] && [ "$ACTION" = ifup ] && [ -x /usr/sbin/udx-vpn ] &&
+	/usr/sbin/udx-vpn endpoint_dns

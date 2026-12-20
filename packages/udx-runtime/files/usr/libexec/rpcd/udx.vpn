@@ -1,0 +1,38 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+# ubus udx.vpn: travel mode for LuCI, a wrapper around udx-vpn.
+. /usr/share/libubox/jshn.sh
+
+reply() { # 1: exit status, 2: message
+	json_init
+	json_add_boolean ok "$([ "$1" = 0 ] && echo 1 || echo 0)"
+	json_add_string message "$2"
+	json_dump
+}
+
+case "$1" in
+list)
+	echo '{ "status": {}, "set": { "travel": true, "dns": "string" } }'
+	;;
+call)
+	case "$2" in
+	status)
+		/usr/sbin/udx-vpn json
+		;;
+	set)
+		read -r input
+		json_load "$input"
+		json_get_var travel travel
+		json_get_var dns dns
+		if [ -n "$dns" ]; then
+			out=$(/usr/sbin/udx-vpn dns "$dns" 2>&1) || { reply 1 "$out"; exit 0; }
+		fi
+		case "$travel" in
+		1) out=$(/usr/sbin/udx-vpn on 2>&1); reply $? "$out" ;;
+		0) out=$(/usr/sbin/udx-vpn off 2>&1); reply $? "$out" ;;
+		*) reply 0 "saved" ;;
+		esac
+		;;
+	esac
+	;;
+esac

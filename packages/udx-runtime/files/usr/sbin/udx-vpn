@@ -1,0 +1,259 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+# WireGuard travel mode.
+#   udx-vpn init     create interface 'vpn' (WireGuard, key generated here) and
+#                    firewall zone 'vpn'; prints the public key for the peer
+#   udx-vpn on       travel mode: Wi-Fi and USB clients reach the internet only
+#                    through the tunnel, and their DNS goes through it
+#   udx-vpn off      direct internet again
+#   udx-vpn status
+# The peer (endpoint, public key, allowed IPs 0.0.0.0/0) and the tunnel address
+# are set in LuCI (Network > Interfaces > vpn) or uci; the DNS server inside the
+# tunnel is udx-vpn.main.dns.
+#
+# Client traffic uses routing table 51820 (default route: the tunnel). The
+# router's own traffic, the encrypted tunnel packets included, keeps the main
+# table, so the tunnel can always reconnect. With travel mode on, the firewall
+# has no LAN-to-WAN forwarding: if the tunnel is down, clients get nothing,
+# and an unreachable route keeps DNS for the tunnel's server off the WAN.
+
+TABLE=51820
+CONF=udx-vpn
+
+die() { echo "udx-vpn: $*" >&2; exit 1; }
+
+init() {
+	if [ -z "$(uci -q get network.vpn)" ]; then
+		umask 077
+		local key
+		key=$(wg genkey) || die "wg genkey failed"
+		uci batch <<-EOF
+			set network.vpn=interface
+			set network.vpn.proto=wireguard
+			set network.vpn.private_key=$key
+			set network.vpn.mtu=1380
+			set network.vpn.ip4table=$TABLE
+			set network.vpn.ip6table=$TABLE
+		EOF
+	fi
+	uci batch <<-EOF
+		set firewall.vpn=zone
+		set firewall.vpn.name=vpn
+		set firewall.vpn.network=vpn
+		set firewall.vpn.input=REJECT
+		set firewall.vpn.output=ACCEPT
+		set firewall.vpn.forward=REJECT
+		set firewall.vpn.masq=1
+		set firewall.vpn.mtu_fix=1
+		set firewall.udx_vpn_lan=forwarding
+		set firewall.udx_vpn_lan.src=lan
+		set firewall.udx_vpn_lan.dest=vpn
+		set firewall.udx_vpn_usb=forwarding
+		set firewall.udx_vpn_usb.src=usbmgmt
+		set firewall.udx_vpn_usb.dest=vpn
+	EOF
+	[ -n "$(uci -q get $CONF.main)" ] || {
+		touch /etc/config/$CONF
+		uci set $CONF.main=vpn
+		uci set $CONF.main.travel=0
+	}
+	uci commit
+	grep -q wireguard_watchdog /etc/crontabs/root 2>/dev/null ||
+		echo '* * * * * /usr/bin/wireguard_watchdog' >> /etc/crontabs/root
+	/etc/init.d/cron restart
+	reload_all
+	echo "public key: $(uci get network.vpn.private_key | wg pubkey)"
+}
+
+# The tunnel's peer section, if one has an endpoint and a public key.
+peer() {
+	local s
+	for s in $(uci -q show network | sed -n 's/^network\.\([^.=]*\)=wireguard_vpn$/\1/p'); do
+		[ -n "$(uci -q get network.$s.public_key)" ] &&
+			[ -n "$(uci -q get network.$s.endpoint_host)" ] && { echo "$s"; return 0; }
+	done
+	return 1
+}
+
+# The default LAN-to-WAN forwarding (anonymous in the stock config).
+lan_wan() {
+	local i=0 src dest
+	while src=$(uci -q get firewall.@forwarding[$i].src); do
+		dest=$(uci -q get firewall.@forwarding[$i].dest)
+		[ "$src" = lan ] && [ "$dest" = wan ] && { echo "@forwarding[$i]"; return 0; }
+		i=$((i + 1))
+	done
+	return 1
+}
+
+set_direct() { # 1: allow LAN/USB to WAN, 0: forbid
+	local f
+	f=$(lan_wan) && uci set firewall.$f.enabled=$1
+	[ -n "$(uci -q get firewall.udx_usb_wan)" ] && uci set firewall.udx_usb_wan.enabled=$1
+}
+
+# What is missing before travel mode can be turned on; empty if nothing.
+check() {
+	local p
+	[ -n "$(uci -q get network.vpn)" ] || { echo "the tunnel is not set up (udx-vpn init)"; return 1; }
+	p=$(peer) || { echo "the vpn interface has no peer with an endpoint and public key"; return 1; }
+	uci -q get network.vpn.addresses > /dev/null || { echo "the vpn interface has no address"; return 1; }
+	[ -n "$(uci -q get $CONF.main.dns)" ] || { echo "no DNS server inside the tunnel is set"; return 1; }
+	case " $(uci -q get network.$p.allowed_ips) " in
+		*" 0.0.0.0/0 "*) ;;
+		*) echo "the peer's allowed IPs must include 0.0.0.0/0"; return 1 ;;
+	esac
+}
+
+on() {
+	local p dns msg
+	msg=$(check) || die "$msg"
+	p=$(peer)
+	dns=$(uci -q get $CONF.main.dns)
+	uci set network.$p.route_allowed_ips=1
+	uci batch <<-EOF
+		set network.udx_vpn_main=rule
+		set network.udx_vpn_main.lookup=main
+		set network.udx_vpn_main.suppress_prefixlength=0
+		set network.udx_vpn_main.priority=19990
+		set network.udx_vpn_lan=rule
+		set network.udx_vpn_lan.in=lan
+		set network.udx_vpn_lan.lookup=$TABLE
+		set network.udx_vpn_lan.priority=20000
+		set network.udx_vpn_usb=rule
+		set network.udx_vpn_usb.in=usbmgmt
+		set network.udx_vpn_usb.lookup=$TABLE
+		set network.udx_vpn_usb.priority=20001
+		set network.udx_vpn_dns=route
+		set network.udx_vpn_dns.interface=vpn
+		set network.udx_vpn_dns.target=$dns/32
+		set network.udx_vpn_dns.table=main
+		set network.udx_vpn_dns_block=route
+		set network.udx_vpn_dns_block.interface=loopback
+		set network.udx_vpn_dns_block.type=unreachable
+		set network.udx_vpn_dns_block.target=$dns/32
+		set network.udx_vpn_dns_block.metric=9999
+		set network.udx_vpn_dns_block.table=main
+	EOF
+	set_direct 0
+	if [ "$(uci -q get $CONF.main.travel)" != 1 ]; then
+		uci set $CONF.main.saved_noresolv="$(uci -q get dhcp.@dnsmasq[0].noresolv)"
+	fi
+	uci -q del_list dhcp.@dnsmasq[0].server="$(uci -q get $CONF.main.dns_set)"
+	uci set dhcp.@dnsmasq[0].noresolv=1
+	uci add_list dhcp.@dnsmasq[0].server="$dns"
+	uci set $CONF.main.dns_set="$dns"
+	uci set $CONF.main.travel=1
+	uci commit
+	reload_all
+	# A reload does not apply peer changes to a running WireGuard interface.
+	ifup vpn
+	echo "travel mode on"
+}
+
+off() {
+	local saved dns
+	uci -q delete network.udx_vpn_main
+	uci -q delete network.udx_vpn_lan
+	uci -q delete network.udx_vpn_usb
+	uci -q delete network.udx_vpn_dns
+	uci -q delete network.udx_vpn_dns_block
+	set_direct 1
+	dns=$(uci -q get $CONF.main.dns_set)
+	[ -n "$dns" ] && uci -q del_list dhcp.@dnsmasq[0].server="$dns"
+	saved=$(uci -q get $CONF.main.saved_noresolv)
+	if [ -n "$saved" ]; then
+		uci set dhcp.@dnsmasq[0].noresolv="$saved"
+	else
+		uci -q delete dhcp.@dnsmasq[0].noresolv
+	fi
+	uci -q delete $CONF.main.dns_set
+	uci -q delete $CONF.main.saved_noresolv
+	uci set $CONF.main.travel=0
+	uci commit
+	rm -f /tmp/dnsmasq.d/udx-vpn.conf
+	reload_all
+	echo "travel mode off"
+}
+
+# The endpoint's name is resolved through the carrier's DNS, not the tunnel.
+endpoint_dns() {
+	local p host wan_dns d out=/tmp/dnsmasq.d/udx-vpn.conf
+	[ "$(uci -q get $CONF.main.travel)" = 1 ] && p=$(peer) || { rm -f $out; return 0; }
+	host=$(uci -q get network.$p.endpoint_host)
+	case "$host" in
+		*[!0-9.]*) ;;
+		*) rm -f $out; return 0 ;;
+	esac
+	case "$host" in *:*) rm -f $out; return 0 ;; esac
+	. /usr/share/libubox/jshn.sh
+	json_load "$(ifstatus wan 2>/dev/null)" 2>/dev/null
+	json_get_values wan_dns dns-server 2>/dev/null
+	mkdir -p /tmp/dnsmasq.d
+	: > $out.new
+	for d in $wan_dns; do echo "server=/$host/$d" >> $out.new; done
+	if ! cmp -s $out.new $out; then
+		mv $out.new $out
+		/etc/init.d/dnsmasq reload
+	else
+		rm -f $out.new
+	fi
+}
+
+reload_all() {
+	/etc/init.d/network reload
+	/etc/init.d/firewall reload 2>/dev/null
+	endpoint_dns
+	/etc/init.d/dnsmasq reload
+}
+
+status() {
+	local hs now
+	echo "travel mode: $([ "$(uci -q get $CONF.main.travel)" = 1 ] && echo on || echo off)"
+	[ -n "$(uci -q get network.vpn)" ] || { echo "tunnel: not set up (udx-vpn init)"; return 0; }
+	echo "public key: $(uci get network.vpn.private_key | wg pubkey)"
+	hs=$(wg show vpn latest-handshakes 2>/dev/null | awk '{print $2}' | sort -n | tail -n 1)
+	now=$(date +%s)
+	if [ -z "$hs" ]; then
+		echo "tunnel: down"
+	elif [ "$hs" = 0 ]; then
+		echo "tunnel: no handshake yet"
+	else
+		echo "tunnel: last handshake $((now - hs)) s ago"
+	fi
+	wg show vpn transfer 2>/dev/null | awk '{printf "transfer: %d KiB in, %d KiB out\n", $2/1024, $3/1024}'
+}
+
+set_dns() {
+	echo "$1" | grep -Eq '^([0-9]{1,3}\.){3}[0-9]{1,3}$' || die "not an IPv4 address: $1"
+	[ "$(uci -q get $CONF.main.travel)" = 1 ] && die "turn travel mode off before changing the DNS server"
+	uci set $CONF.main.dns="$1"
+	uci commit $CONF
+}
+
+# Status for the LuCI page (rpcd udx.vpn).
+status_json() {
+	local hs rx tx up
+	. /usr/share/libubox/jshn.sh
+	json_init
+	json_add_boolean travel "$([ "$(uci -q get $CONF.main.travel)" = 1 ] && echo 1 || echo 0)"
+	json_add_string problem "$(check)"
+	[ -n "$(uci -q get network.vpn)" ] &&
+		json_add_string public_key "$(uci get network.vpn.private_key | wg pubkey)"
+	json_add_string dns "$(uci -q get $CONF.main.dns)"
+	up=$(ifstatus vpn 2>/dev/null | jsonfilter -e @.up 2>/dev/null)
+	json_add_boolean up "$([ "$up" = true ] && echo 1 || echo 0)"
+	hs=$(wg show vpn latest-handshakes 2>/dev/null | awk '{print $2}' | sort -n | tail -n 1)
+	[ -n "$hs" ] && [ "$hs" != 0 ] && json_add_int handshake_age $(($(date +%s) - hs))
+	set -- $(wg show vpn transfer 2>/dev/null | awk '{r += $2; t += $3} END {print r + 0, t + 0}')
+	json_add_int rx_bytes "${1:-0}"
+	json_add_int tx_bytes "${2:-0}"
+	json_dump
+}
+
+case "$1" in
+	init|on|off|status|endpoint_dns) "$1" ;;
+	json) status_json ;;
+	dns) set_dns "$2" ;;
+	*) echo "usage: udx-vpn init|on|off|status|dns <ip>" >&2; exit 2 ;;
+esac
