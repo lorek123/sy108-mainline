@@ -24,6 +24,9 @@
     ],
     "network.interface.wan6": [
      "status"
+    ],
+    "udx.vpn": [
+     "status"
     ]
    },
    "uci": [
@@ -98,6 +101,9 @@
      "max_count",
      "id",
      "unlock"
+    ],
+    "udx.vpn": [
+     "set"
     ]
    },
    "uci": [
