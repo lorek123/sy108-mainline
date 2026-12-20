@@ -1,5 +1,8 @@
 # sy108-mainline
 
+> **This fork adds the L70MB 5G MiFi.** See [docs/l70mb.md](docs/l70mb.md) (English): hardware,
+> build, install and known issues. Upstream: [jason-liu-4980/sy108-mainline](https://github.com/jason-liu-4980/sy108-mainline).
+
 面向 Soyealink SY108 5G通信壳（紫光展锐 UDX710 SoC）的 OpenWrt 平台集成与用户态服务仓库，提供主系统、独立 RAM Recovery、原生 CP/NV 基带服务、蜂窝网络接入及 AT/短信管理支持。
 
 项目由三个仓库组成：
