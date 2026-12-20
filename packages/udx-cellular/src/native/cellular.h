@@ -43,6 +43,8 @@ struct controller {
 	bool fallback_attempted;
 	bool want_data, initialized, ims_initialized;
 	bool radio_restore_pending, restore_radio, restore_data;
+	/* No-service back-off (radio.c): search start, radio-off end, length. */
+	double nosvc_since, backoff_until, backoff_len;
 	char error[512], sms_instance[33], sms_active_request[33];
 	bool background, background_deferred;
 	bool (*foreground_pending)(void *);
@@ -94,6 +96,8 @@ bool radio_enabled(struct controller *c);
 int radio_state(struct controller *c);
 int radio_command(struct controller *c, const char *wire, double timeout);
 int radio_restore(struct controller *c, bool enabled, bool wanted);
+int radio_backoff_step(struct controller *c);
+void radio_backoff_clear(struct controller *c);
 int radio_begin(struct controller *c, struct radio_change *change);
 int radio_end(struct controller *c, struct radio_change *change, bool success);
 char *controller_sim(struct controller *c);

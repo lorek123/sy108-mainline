@@ -300,8 +300,11 @@ static void *worker(void *opaque)
 			c->background = false;
 			last = c->background_deferred ? 0 : mono();
 		}
+		int backoff = c->transport.poisoned ? 0 : radio_backoff_step(c);
+		if (backoff < 0)
+			failed(c, "No-service back-off: ");
 		if (radio_enabled(c) && !c->radio_restore_pending && c->want_data && !c->data &&
-		    !c->transport.poisoned && mono() >= next_connect) {
+		    !c->transport.poisoned && backoff == 0 && mono() >= next_connect) {
 			J *result = controller_connect(c, 10);
 			if (!result) {
 				failed(c, NULL);

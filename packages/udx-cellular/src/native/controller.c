@@ -275,6 +275,7 @@ int controller_publish(struct controller *c)
 	    c->transport.poisoned					? "uncertain"
 	    : c->data							? "pdp_active"
 	    : !c->want_data						? "idle"
+	    : c->backoff_until						? "no_service_backoff"
 	    : !text_equal(str(get(c->status, "sim"), "state"), "READY") ? "waiting_sim"
 	    : json_object_get_int(get(c->status, "cfun")) != 1		? "waiting_radio"
 	    : !registered(c)						? "waiting_registration"
@@ -878,6 +879,7 @@ J *controller_execute(struct controller *c, const char *name, J *args)
 			return out;
 		}
 		c->want_data = true;
+		radio_backoff_clear(c);
 		return controller_connect(c, 10);
 	}
 	if (!strcmp(name, "disconnect")) {
