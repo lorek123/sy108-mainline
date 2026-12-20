@@ -68,6 +68,8 @@ int debug_validate(J *args);
 J *debug_execute(struct controller *c, J *args);
 int transport_poison(struct transport *t, const char *reason);
 int transport_sms_line(struct transport *t, struct at_channel *channel, const char *line);
+int nitz_parse(const char *line, long long *utc);
+void nitz_apply(const char *line);
 J *controller_config(void);
 int controller_init(struct controller *c);
 void controller_destroy(struct controller *c);

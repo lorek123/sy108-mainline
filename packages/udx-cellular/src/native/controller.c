@@ -5,6 +5,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <syslog.h>
 
 struct operation {
 	const char *name;
@@ -493,6 +494,11 @@ static int initialize(struct controller *c)
 			    (cell_error_kind != CELL_MODEM && cell_error_kind != CELL_INVALID))
 				return -1;
 		}
+	/* Network time reports (+CTZV, see nitz.c), as the stock RIL enables
+	 * them; optional, so a refusal does not stop the service. */
+	if (command(c, "AT+CTZR=1", 15) < 0)
+		syslog(LOG_WARNING, "udx-cellular cannot enable network time reports: %s",
+		       cell_error);
 	if (*str(c->config, "network_mode")) {
 		struct radio_change change;
 		J *result = NULL, *nr = NULL;

@@ -212,6 +212,10 @@ static int read_notifications(struct transport *t, char *line)
 		while (line_take(&t->notifications, line)) {
 			if (!*line || transport_sms_line(t, &t->notifications, line))
 				continue;
+			if (!strncmp(line, "+CTZV:", 6)) {
+				nitz_apply(line);
+				continue;
+			}
 			if (t->wait_mode && !strncmp(line, "+SPTESTMODE:", 12)) {
 				if (json_object_array_length(t->mode_events) >= 8)
 					return errorf(CELL_INVALID,
