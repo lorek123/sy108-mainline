@@ -22,6 +22,12 @@ int main(int argc, char **argv)
 	for (unsigned i = 0; i < 2; i++) {
 		uint32_t id;
 		int ret = ubus_lookup_id(bus, objects[i], &id);
+		/* Not registered: the daemon is not running (e.g. the modem did not
+		 * boot), so it has no modem NV write in flight to stop. */
+		if (ret == UBUS_STATUS_NOT_FOUND) {
+			fprintf(stderr, "%s quiesce: not running\n", objects[i]);
+			continue;
+		}
 		if (!ret)
 			ret = ubus_invoke(bus, id, "quiesce", NULL, NULL, NULL, 12000);
 		if (ret) {
