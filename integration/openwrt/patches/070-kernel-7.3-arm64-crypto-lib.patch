@@ -1,20 +1,9 @@
 # Linux 7.x folds the arm64 ChaCha20/Poly1305 NEON code into lib/crypto (CRYPTO_LIB_*_ARCH)
 # and merges libcurve25519-generic into libcurve25519; those separate modules no longer exist.
 diff --git a/package/kernel/linux/modules/crypto.mk b/package/kernel/linux/modules/crypto.mk
-index 869601e..44c9a4b 100644
+index e39cecc..44c9a4b 100644
 --- a/package/kernel/linux/modules/crypto.mk
 +++ b/package/kernel/linux/modules/crypto.mk
-@@ -155,8 +155,8 @@ define KernelPackage/crypto-crc32c
-   TITLE:=CRC32c CRC module
-   DEPENDS:=+kmod-crypto-hash
-   KCONFIG:=CONFIG_CRYPTO_CRC32C
--  FILES:=$(LINUX_DIR)/crypto/crc32c_generic.ko
--  AUTOLOAD:=$(call AutoLoad,04,crc32c_generic,1)
-+  FILES:=$(LINUX_DIR)/crypto/$(if $(filter 7.3,$(KERNEL_PATCHVER)),crc32c-cryptoapi,crc32c_generic).ko
-+  AUTOLOAD:=$(call AutoLoad,04,$(if $(filter 7.3,$(KERNEL_PATCHVER)),crc32c-cryptoapi,crc32c_generic),1)
-   $(call AddDepends/crypto)
- endef
- 
 @@ -583,10 +583,6 @@ endef
  
  KernelPackage/crypto-lib-chacha20/armeb=$(KernelPackage/crypto-lib-chacha20/arm)
