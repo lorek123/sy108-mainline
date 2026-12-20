@@ -245,7 +245,7 @@ static int core_health(struct runtime *r)
 	/* The board event endpoint is a required live kernel dependency. Sensor
 	 * values, temperature sampling and USB attachment are not health gates.
 	 */
-	if ((ret = read_text(r->board, text, sizeof(text))))
+	if (r->board[0] && (ret = read_text(r->board, text, sizeof(text))))
 		return ret;
 	return 0;
 }
@@ -533,8 +533,20 @@ static int board_poweroff(struct runtime *r)
 	if (kill(1, SIGUSR2))
 		return -errno;
 	r->closing = 1;
-	runtime_log(LOG_INFO, "udx-runtime: orderly MCU poweroff requested from procd\n");
+	runtime_log(LOG_INFO, "udx-runtime: orderly poweroff requested from procd\n");
 	return 0;
+}
+
+static int request_poweroff(struct runtime *r)
+{
+	if (trial_pending(r)) {
+		runtime_log(LOG_WARNING,
+			    "udx-runtime: unaccepted trial poweroff redirected to recovery\n");
+		return queue_reboot(r, "recovery");
+	}
+	if (r->production && r->quiesce_state != 2)
+		return system_quiesce_start(r, "poweroff");
+	return board_poweroff(r);
 }
 
 static int board_event(struct runtime *r)
@@ -543,7 +555,7 @@ static int board_event(struct runtime *r)
 	unsigned long long sequence;
 	int ret;
 
-	if (r->closing)
+	if (r->closing || !r->board[0])
 		return 0;
 	if ((ret = read_text(r->board, text, sizeof(text))))
 		return ret;
@@ -560,14 +572,19 @@ static int board_event(struct runtime *r)
 		return 0;
 	r->event_sequence = sequence;
 	strcpy(r->event_kind, kind);
-	if (trial_pending(r)) {
-		runtime_log(LOG_WARNING,
-			    "udx-runtime: unaccepted trial MCU poweroff redirected to recovery\n");
-		return queue_reboot(r, "recovery");
-	}
-	if (r->production && r->quiesce_state != 2)
-		return system_quiesce_start(r, "poweroff");
-	return board_poweroff(r);
+	return request_poweroff(r);
+}
+
+/* A board without an MCU (L70MB) reports its power key through gpio-keys and
+ * /etc/rc.button; it takes the same trial, quiesce and procd path. */
+static int local_poweroff(struct runtime *r)
+{
+	if (r->closing)
+		return -ESHUTDOWN;
+	if (r->board[0])
+		return -EOPNOTSUPP;
+	strcpy(r->event_kind, "poweroff");
+	return request_poweroff(r);
 }
 
 static int system_quiesce_step(struct runtime *r, uint64_t now)
@@ -673,6 +690,8 @@ static int runtime_method(struct ubus_context *ctx, struct ubus_object *object,
 		ret = prepare_upgrade(r);
 	} else if (!strcmp(method, "mcu_poweroff")) {
 		ret = board_event(r);
+	} else if (!strcmp(method, "poweroff")) {
+		ret = local_poweroff(r);
 	} else if (!strcmp(method, "stop")) {
 		r->closing = 1;
 		runtime_log(LOG_INFO, "udx-runtime: explicit watchdog feed stop\n");
@@ -703,6 +722,7 @@ static const struct ubus_method runtime_methods[] = {
     UBUS_METHOD_NOARG("prepare_upgrade", runtime_method),
     UBUS_METHOD_NOARG("stop", runtime_method),
     UBUS_METHOD_NOARG("mcu_poweroff", runtime_method),
+    UBUS_METHOD_NOARG("poweroff", runtime_method),
 };
 static struct ubus_object_type runtime_type = UBUS_OBJECT_TYPE("udx.runtime", runtime_methods);
 
@@ -812,7 +832,16 @@ static int discover(struct runtime *r)
 		 "/sys/bus/platform/drivers/udx710-pmsys/*/remoteproc/remoteproc*/state", r->pmsys,
 		 sizeof(r->pmsys))))
 		return ret;
-	return unique_path("/sys/bus/serial/drivers/sy108-mcu/*/event", r->board, sizeof(r->board));
+	ret = unique_path("/sys/bus/serial/drivers/sy108-mcu/*/event", r->board, sizeof(r->board));
+	/* Boards without the MCU (L70MB) have no such node in the device tree; the
+	 * SY108 still requires a bound MCU. */
+	if (ret == -ENOENT &&
+	    access("/sys/firmware/devicetree/base/soc/aon-bus/serial@620e0000/mcu", F_OK) &&
+	    errno == ENOENT) {
+		r->board[0] = 0;
+		return 0;
+	}
+	return ret;
 }
 
 static int run_owner(void)
@@ -1042,13 +1071,15 @@ int main(int argc, char **argv)
 		return control_client("stop", NULL);
 	if (argc == 2 && !strcmp(argv[1], "--mcu-poweroff"))
 		return control_client("mcu_poweroff", NULL);
+	if (argc == 2 && !strcmp(argv[1], "--poweroff"))
+		return control_client("poweroff", NULL);
 	if (argc == 2 && !strcmp(argv[1], "--prepare-upgrade"))
 		return control_client("prepare_upgrade", NULL);
 	if (argc == 3 && !strcmp(argv[1], "--reboot") &&
 	    (!strcmp(argv[2], "openwrt") || !strcmp(argv[2], "recovery")))
 		return control_client("reboot", argv[2]);
 	fputs("usage: udx-runtime --serve | --status | --checkpoint | --stop | "
-	      "--mcu-poweroff | --prepare-upgrade | --reboot openwrt|recovery\n",
+	      "--mcu-poweroff | --poweroff | --prepare-upgrade | --reboot openwrt|recovery\n",
 	      stderr);
 	return 64;
 }
